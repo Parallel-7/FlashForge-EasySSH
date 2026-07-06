@@ -169,21 +169,70 @@ These three steps live in `deploy_ad5x_sftp()` in `flashforge_init.sh`.
 
 ---
 
-## Persistence (TODO — not yet wired in)
+## Persistence (boot hook — survives reboot)
 
-The bind-mount in step 3 is **ephemeral**: it is cleared on every reboot. After
-a reboot, SFTP stops working until the script is re-run.
+The bind-mount in step 3 is **ephemeral** by nature (kernel mounts do not survive
+reboot). To make SFTP persistent, `deploy_ad5x_sftp()` also installs a boot hook
+that re-applies the mount at every boot.
 
-Wiring the mount into the AD5X boot sequence (so it survives reboot) is tracked
-as a separate follow-up. The staged binary at `/usr/data/ffui/libexec/sftp-server`
-DOES persist (it's on the writable ext4 partition) — only the mount needs to be
-re-applied at boot.
+### Boot-chain analysis (why the hook lives where it does)
 
-Until persistence is wired in, the practical workflow on AD5X is:
+The AD5X boot order is: kernel `init=/linuxrc` → BusyBox `init` → `/etc/inittab`
+→ `rcS` runs `/etc/init.d/S??*` in order — `S08mdev`, `S09mount_mmc_prog`
+(mounts `/usr/prog` ↔ mmcblk0p6), `S21mount_mmc_ext4` (mounts `/usr/data` ↔
+mmcblk0p7), `S30dbus`, `S40network`, `S50dropbear` (starts Dropbear), …, then
+`S99factory_test_shell`, which calls **`/usr/prog/app_startup.sh`** — the real
+orchestrator (USB update loop, the `/usr/prog/etc → /etc` overlay mount, then
+`firmwareExe`).
 
-1. Provision once with the USB script (sets root password + stages sftp-server).
-2. After every reboot, re-run the script from the USB to re-apply the bind-mount.
-   (The password does not need re-setting; only the mount is re-applied.)
+Critical detail: the `/etc` overlay is mounted *inside* `app_startup.sh` (S99),
+**after** `rcS` has already executed all the `S??*` scripts from the read-only
+squashfs `/etc`. So:
+
+- a script dropped in `/usr/prog/etc/init.d/` (the overlay-backed `init.d`) is a
+  **dormant copy that never executes** at boot — not a usable hook;
+- `/etc/inittab` is read-only squashfs (and the overlay copy is not re-read);
+- `/etc/fstab` + `mount -a` run in `sysinit`, before `/usr/prog`/`/usr/data` are
+  mounted;
+- there is no `crond` / `rc.local` honored.
+
+The **only** writable, boot-time hook is `/usr/prog/app_startup.sh` itself
+(mmcblk0p6, ext4, writable). Dropbear's SFTP path is hardcoded
+(`/usr/libexec/sftp-server`, confirmed via `strings` on v2019.78) with no runtime
+override, so the bind-mount is unavoidable.
+
+### What the deploy installs
+
+1. **Helper** at `/usr/data/ffui/sftp-bind-mount.sh` — idempotent: if
+   `/usr/libexec` is already a mountpoint it exits 0; otherwise it merges the
+   existing `/usr/libexec/*` into the staged dir (preserving `bluetooth/` + the
+   setuid `dbus-daemon-launch-helper`) and `mount --bind`s the staged dir over
+   `/usr/libexec`. Keeping the logic in a separate file on `/usr/data` means
+   logic updates never re-touch the vendor script.
+2. **One-line boot hook** spliced into `/usr/prog/app_startup.sh` right after
+   the `mount /usr/prog/etc /etc` line:
+   ```sh
+   # FFUI-SFTP-BOOT-HOOK - re-apply the SFTP bind-mount (staged sftp-server)
+   [ -x /usr/data/ffui/sftp-bind-mount.sh ] && /usr/data/ffui/sftp-bind-mount.sh || true
+   ```
+   Marker-guarded (`FFUI-SFTP-BOOT-HOOK`) so re-running provisioning does not
+   double-insert. The pristine vendor script is backed up once to
+   `/usr/data/ffui/app_startup.sh.orig` for clean revert. The splice uses only
+   `grep`/`head`/`tail`/`cut` (BusyBox) — no `sed -i` dependency.
+3. The helper is also invoked once at provision time, so SFTP works on the
+   current boot too (no reboot required for first use).
+
+By the time `app_startup.sh` reaches the hook, `/usr/prog` and `/usr/data` are
+both mounted, so the merge + bind-mount succeed. Dropbear is already running
+(started at S50), but SFTP is per-request — the mount only needs to be up before
+a client connects, which it is.
+
+### Caveat: firmware updates
+
+A FlashForge firmware update *may* rewrite `/usr/prog` and overwrite the patched
+`app_startup.sh` (dropping the marker). The staged binary on `/usr/data`
+(mmcblk0p7 — a different partition) survives regardless. If SFTP stops working
+after a firmware update, re-running the USB script restores the one-line hook.
 
 ---
 

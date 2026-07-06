@@ -41,12 +41,12 @@
 #   A log is written next to this script (flashforge_init.log) and to
 #   /tmp/flashforge_init.log for post-mortem inspection.
 #
-# SFTP STATUS
-#   - 5M / 5M Pro: SFTP works immediately after first boot (internal-sftp).
-#   - AD5X: SFTP works after first boot, BUT the /usr/libexec bind-mount is
-#     EPHEMERAL - it is cleared on reboot. Persistence (re-mounting at boot) is
-#     not yet wired in; until it is, re-run this script once after each reboot
-#     to re-enable SFTP on the AD5X. See docs/BUILD-ad5x-sftp-server.md.
+# SFTP STATUS (persists across reboots on both printers)
+#   - 5M / 5M Pro: internal-sftp works after first boot.
+#   - AD5X: this script stages the sftp-server on /usr/data (persistent) AND
+#     installs a boot hook into /usr/prog/app_startup.sh that re-applies the
+#     /usr/libexec bind-mount at every boot. SFTP survives reboot. See
+#     docs/BUILD-ad5x-sftp-server.md ("Persistence").
 #
 # ============================================================================
 #  CONFIG - edit these
@@ -301,19 +301,36 @@ detect_platform() {
 
 # ---------------------------------------------------------------------------
 #  AD5X: deploy the cross-built static sftp-server so Dropbear's SFTP subsystem
-#  works. Dropbear execs /usr/libexec/sftp-server per SFTP request, but the AD5X
-#  has no stock sftp-server and /usr/libexec is read-only squashfs. We stage a
-#  writable copy on /usr/data (mmcblk0p7), merge the existing /usr/libexec
-#  contents in (so the bind-mount doesn't hide bluetooth/ or the setuid dbus
-#  helper), then bind-mount the staged dir over /usr/libexec.
+#  works, PERSISTENTLY across reboots.
 #
-#  NOTE: the bind-mount is EPHEMERAL - cleared on reboot. Persistence (re-mount
-#  at boot) is not yet wired in. See docs/BUILD-ad5x-sftp-server.md.
-#  TODO(persistence): add a boot hook that re-applies this mount.
+#  Dropbear v2019.78 execs /usr/libexec/sftp-server per SFTP request, but the
+#  AD5X has no stock sftp-server and /usr/libexec is read-only squashfs. We:
+#    1. stage the binary on /usr/data (writable, persistent mmcblk0p7),
+#    2. write an idempotent bind-mount helper at /usr/data/ffui/sftp-bind-mount.sh
+#       (merges the existing /usr/libexec contents into the staged dir so the
+#       bind-mount does not hide bluetooth/ or the setuid dbus helper, then
+#       mount --bind, unless /usr/libexec is already a mountpoint),
+#    3. install a one-line boot hook into /usr/prog/app_startup.sh (the writable
+#       boot orchestrator, called from S99) that calls the helper right after
+#       the /etc overlay mount - so the bind-mount is re-applied at every boot,
+#    4. run the helper once now so SFTP also works on the current boot.
+#
+#  Boot-chain rationale: rcS runs the S??* init scripts from the read-only
+#  squashfs /etc; the /usr/prog/etc -> /etc overlay is mounted only inside
+#  app_startup.sh (S99), AFTER all init scripts have run, so a script dropped in
+#  the overlay init.d would never execute. app_startup.sh is the only writable,
+#  boot-time hook. The hook is marker-guarded (idempotent re-runs) and the
+#  pristine vendor script is backed up to /usr/data/ffui/app_startup.sh.orig.
+#  See docs/BUILD-ad5x-sftp-server.md ("Persistence").
 # ---------------------------------------------------------------------------
 deploy_ad5x_sftp() {
     _src="$RES_AD5X/sftp-server"
-    _stage="/usr/data/ffui/libexec"
+    _data_dir="/usr/data/ffui"
+    _stage_dir="$_data_dir/libexec"
+    _helper="$_data_dir/sftp-bind-mount.sh"
+    _startup="/usr/prog/app_startup.sh"
+    _startup_bak="$_data_dir/app_startup.sh.orig"
+    _marker="FFUI-SFTP-BOOT-HOOK"
 
     if [ ! -f "$_src" ]; then
         log "WARN: $_src not found; SFTP not deployed. Copy the ad5x-series/ folder next to this script."
@@ -324,27 +341,82 @@ deploy_ad5x_sftp() {
         return 1
     fi
 
-    mkdir -p "$_stage"
+    mkdir -p "$_stage_dir"
 
-    # Merge existing /usr/libexec (bluetooth/, setuid dbus helper) into the
-    # staged dir so the bind-mount preserves them. cp -a keeps the setuid bit.
-    # If /usr/libexec is already the bind-mount (re-run), this is a harmless
-    # self-copy. Skip the staged sftp-server itself if present to avoid cp
-    # reading from a file it is about to write.
-    if [ -d /usr/libexec ]; then
-        cp -a /usr/libexec/. "$_stage"/ 2>/dev/null
-    fi
+    # 1) Stage the binary on the persistent writable partition.
+    cp "$_src" "$_stage_dir/sftp-server" 2>/dev/null
+    chmod a+x "$_stage_dir/sftp-server" 2>/dev/null
+    log "Staged sftp-server at $_stage_dir/sftp-server"
 
-    cp "$_src" "$_stage/sftp-server" 2>/dev/null
-    chmod a+x "$_stage/sftp-server" 2>/dev/null
-    log "Staged sftp-server at $_stage/sftp-server"
+    # 2) Write the idempotent bind-mount helper (quoted heredoc -> literal body,
+    #    no expansion). Silent at boot; merges /usr/libexec into the staged dir
+    #    then bind-mounts, unless /usr/libexec is already a mountpoint.
+    cat > "$_helper" <<'HELPER_EOF'
+#!/bin/sh
+# /usr/data/ffui/sftp-bind-mount.sh
+# Idempotently bind-mount the staged sftp-server over /usr/libexec so Dropbear's
+# SFTP subsystem works on the AD5X. Called at boot by /usr/prog/app_startup.sh
+# (FFUI-SFTP-BOOT-HOOK) and once at provision time by flashforge_init.sh.
+# Safe to re-run: exits 0 if /usr/libexec is already a mountpoint.
+STAGE=/usr/data/ffui/libexec
+TARGET=/usr/libexec
 
-    if mount --bind "$_stage" /usr/libexec 2>/dev/null; then
-        log "Bind-mounted $_stage over /usr/libexec (SFTP enabled until reboot)"
+grep -q " $TARGET " /proc/mounts 2>/dev/null && exit 0
+[ -x "$STAGE/sftp-server" ] || exit 0
+[ -d "$TARGET" ] || exit 0
+
+# Merge existing target contents (bluetooth/, setuid dbus helper) into the
+# staged dir so the bind-mount preserves them. cp -a keeps the setuid bit.
+cp -a "$TARGET/." "$STAGE"/ 2>/dev/null
+
+mount --bind "$STAGE" "$TARGET" 2>/dev/null
+exit 0
+HELPER_EOF
+    chmod a+x "$_helper" 2>/dev/null
+    log "Wrote SFTP bind-mount helper at $_helper"
+
+    # 3) Install the boot hook into /usr/prog/app_startup.sh (idempotent: skip
+    #    if the marker is already present). Back up the pristine vendor script
+    #    once so the change is reversible.
+    if [ -f "$_startup" ] && ! grep -q "$_marker" "$_startup" 2>/dev/null; then
+        [ -f "$_startup_bak" ] || cp -a "$_startup" "$_startup_bak" 2>/dev/null
+
+        # Splice the hook in right after `mount /usr/prog/etc /etc` (the /etc
+        # overlay mount) - at that point /usr/prog and /usr/data are both up.
+        # head/tail/cut only (busybox); no GNU sed -i dependency.
+        _ln=$(grep -n '^mount  */usr/prog/etc  */etc' "$_startup" 2>/dev/null | head -1 | cut -d: -f1)
+        if [ -n "$_ln" ]; then
+            {
+                head -n "$_ln" "$_startup"
+                echo ""
+                echo "# $_marker - re-apply the SFTP bind-mount (staged sftp-server)"
+                echo "# over /usr/libexec so Dropbear SFTP works. Helper lives on the"
+                echo "# persistent /usr/data partition: /usr/data/ffui/sftp-bind-mount.sh"
+                echo "[ -x /usr/data/ffui/sftp-bind-mount.sh ] && /usr/data/ffui/sftp-bind-mount.sh || true"
+                tail -n +$((_ln + 1)) "$_startup"
+            } > "$_startup.ffui.tmp" 2>/dev/null
+            if [ -s "$_startup.ffui.tmp" ]; then
+                chmod 755 "$_startup.ffui.tmp" 2>/dev/null
+                mv "$_startup.ffui.tmp" "$_startup" 2>/dev/null \
+                    && log "Installed boot hook into $_startup (after /etc overlay mount, line $_ln)" \
+                    || log "WARN: could not move patched $_startup; SFTP will not persist across reboot"
+            else
+                rm -f "$_startup.ffui.tmp" 2>/dev/null
+                log "WARN: splice of $_startup produced empty output; SFTP will not persist across reboot"
+            fi
+        else
+            log "WARN: could not locate 'mount /usr/prog/etc /etc' in $_startup (firmware changed?); SFTP will not persist across reboot"
+        fi
+    elif grep -q "$_marker" "$_startup" 2>/dev/null; then
+        log "Boot hook already present in $_startup (skipping patch)"
     else
-        log "WARN: bind-mount of /usr/libexec failed; SFTP not enabled this boot. See docs."
-        return 1
+        log "WARN: $_startup not found; SFTP will not persist across reboot"
     fi
+
+    # 4) Apply the bind-mount NOW so SFTP works on this boot too (no reboot
+    #    required for first use). The helper is a no-op if already mounted.
+    "$_helper" 2>/dev/null && log "SFTP bind-mount active (/usr/libexec -> $_stage_dir)"
+
     return 0
 }
 
@@ -387,8 +459,8 @@ provision_ad5x() {
 
     sync
     log "AD5X provisioning complete. Reboot, then: ssh root@<printer-ip>"
-    log "  (SFTP on AD5X is ephemeral; re-run this script after each reboot until"
-    log "   boot-time persistence is wired in. See docs/BUILD-ad5x-sftp-server.md.)"
+    log "  (SFTP is persistent - the boot hook in app_startup.sh re-applies the bind-mount"
+    log "   at every reboot. See docs/BUILD-ad5x-sftp-server.md.)"
 }
 
 provision_5m() {

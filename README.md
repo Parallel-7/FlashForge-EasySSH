@@ -4,9 +4,9 @@ One-shot USB provisioning that enables **root SSH + SFTP** on FlashForge
  Adventurer 5M / 5M Pro / 5X (AD5X) printers. No disassembly, no serial cable,
  no firmware patch — just a FAT32 USB stick and a reboot.
 
-> **Status:** local dev repo (no remote yet). The AD5X SFTP bind-mount is
-> currently **ephemeral** (cleared on reboot) until boot-time persistence is
-> wired in. See [SFTP status](#sftp-status) below.
+> **Status:** local dev repo (no remote yet). SFTP persists across reboots on
+> both printers (AD5X uses a boot hook in `app_startup.sh`). See
+> [SFTP status](#sftp-status) below.
 
 ---
 
@@ -58,10 +58,11 @@ A log is written next to the script (`flashforge_init.log`) and to
 SSH works on both printers after first boot. SFTP:
 
 - **5M / 5M Pro:** works immediately after first boot (`Subsystem sftp internal-sftp`).
-- **AD5X:** works after first boot, **but the `/usr/libexec` bind-mount is
-  cleared on reboot.** Until boot-time persistence is wired in, re-run the USB
-  script once after each reboot to re-enable SFTP on the AD5X. (The password
-  does not need re-setting — only the mount is re-applied.)
+- **AD5X:** works after first boot and **persists across reboots** — the script
+  stages the sftp-server on `/usr/data` and installs a boot hook into
+  `/usr/prog/app_startup.sh` that re-applies the `/usr/libexec` bind-mount at
+  every boot. (If a FlashForge firmware update rewrites `/usr/prog`, re-run the
+  USB script to restore the one-line hook.)
 
 File locations for SFTP clients:
 
