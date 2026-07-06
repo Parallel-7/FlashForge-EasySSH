@@ -1,0 +1,20 @@
+# OS cruft
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / IDE
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Provisioning script runtime log (written beside the script when run in-tree)
+flashforge_init.log
+
+# Local Buildroot outputs (if anyone runs a build with a local out/ instead of
+# mounting ad5x-series/ as /out)
+docker/ad5x-sftp-build/output/
+docker/ad5x-sftp-build/buildroot/
+out/

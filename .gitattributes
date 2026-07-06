@@ -1,0 +1,14 @@
+# Line-ending policy.
+#
+# These resources run on Linux printers (BusyBox / Dropbear / OpenSSH). CRLF
+# endings break /bin/sh ("bad interpreter: /bin/sh^M") and config parsers, so
+# ALL text files are forced to LF regardless of the OS used to clone/checkout.
+# This keeps the Windows-clone -> FAT32-USB -> printer workflow correct.
+* text=auto eol=lf
+
+# Binaries: never normalize or merge.
+ad5x-series/sftp-server binary
+5m-series/bin/scp       binary
+5m-series/bin/sshd      binary
+5m-series/bin/ssh-keygen binary
+5m-series/play          binary
