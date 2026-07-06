@@ -62,7 +62,11 @@ SSH works on both printers after first boot. SFTP:
   stages the sftp-server on `/usr/data` and installs a boot hook into
   `/usr/prog/app_startup.sh` that re-applies the `/usr/libexec` bind-mount at
   every boot. (If a FlashForge firmware update rewrites `/usr/prog`, re-run the
-  USB script to restore the one-line hook.)
+  USB script to restore the one-line hook.) Verified live on an AD5X — after a
+  reboot the hook re-applied the bind-mount automatically and SFTP served files
+  immediately; see
+  [BUILD-ad5x-sftp-server.md → Verifying it worked](docs/BUILD-ad5x-sftp-server.md#verifying-it-worked-post-reboot)
+  for the post-reboot checks.
 
 File locations for SFTP clients:
 

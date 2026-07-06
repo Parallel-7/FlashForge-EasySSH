@@ -234,6 +234,32 @@ A FlashForge firmware update *may* rewrite `/usr/prog` and overwrite the patched
 (mmcblk0p7 — a different partition) survives regardless. If SFTP stops working
 after a firmware update, re-running the USB script restores the one-line hook.
 
+### Verifying it worked (post-reboot)
+
+After rebooting the printer, confirm the boot hook re-applied the bind-mount:
+
+```sh
+# 1. /usr/libexec should be a mountpoint sourced from /usr/data (mmcblk0p7),
+#    NOT the read-only squashfs:
+grep ' /usr/libexec ' /proc/mounts
+#   -> /dev/mmcblk0p7 /usr/libexec ext4 rw,sync,relatime 0 0
+
+# 2. The sftp-server binary must be visible at Dropbear's hardcoded path:
+ls -l /usr/libexec/sftp-server
+
+# 3. The vendor contents must have survived the merge (setuid bit included):
+ls /usr/libexec/bluetooth/
+ls -l /usr/libexec/dbus-daemon-launch-helper   # expect -rwsr-xr-x (setuid)
+
+# 4. The hook marker must still be present in app_startup.sh:
+grep -c FFUI-SFTP-BOOT-HOOK /usr/prog/app_startup.sh   # -> 1
+```
+
+Then run a functional SFTP test (e.g. `sftp root@<printer-ip>`, then `ls /usr/data/gcodes/`)
+— it should list the gcode directory. This sequence was verified live on an AD5X: after a
+remote reboot the printer returned in ~45s with the mount auto-re-applied and SFTP serving
+the full gcode directory.
+
 ---
 
 ## Verifying a built binary by hand
