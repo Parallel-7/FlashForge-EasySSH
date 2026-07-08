@@ -13,7 +13,7 @@ the toolchain, port to another MIPS model, etc.).
 | ---------------- | ------------------------------------------------------------ |
 | `Dockerfile`     | Buildroot base image (Ubuntu + build deps).                  |
 | `build.sh`       | The actual cross-build. Pinned defconfig + manual static re-link + verification gates. |
-| `Config.in.mips` | Reference snapshot of Buildroot's MIPS kconfig (the source of the NaN2008 / soft-float constraints documented in `../../docs/BUILD-ad5x-sftp-server.md`). Read-only reference; not consumed by the build. |
+| `Config.in.mips` | Reference snapshot of Buildroot's MIPS kconfig (the source of the NaN2008 / soft-float constraints documented in `../../docs/REPRODUCING-THE-SFTP-BINARY.md`). Read-only reference; not consumed by the build. |
 
 ## Rebuild
 
@@ -47,7 +47,7 @@ because the Buildroot checkout and `dl/` cache survive in the image.
   toolchain. This is intentional — it makes subsequent rebuilds minutes, not
   hours.
 - If the verification gates ever fail, do **not** ship the binary. Read
-  `../../docs/BUILD-ad5x-sftp-server.md` — almost always a stale
+  `../../docs/REPRODUCING-THE-SFTP-BINARY.md` — almost always a stale
   `BR2_MIPS_SOFT_FLOAT=y` or a toolchain that silently dropped nan2008.
 - The committed binary was built with Buildroot `2024.02.x`, glibc, OpenSSH from
   that branch. See `ad5x-series/sftp-server.readelf.txt` for the exact ABI dump.

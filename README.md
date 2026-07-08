@@ -1,125 +1,132 @@
-# flashforge-easyssh
+# FlashForge EasySSH
 
-One-shot USB provisioning that enables **root SSH + SFTP** on FlashForge
- Adventurer 5M / 5M Pro / 5X (AD5X) printers. No disassembly, no serial cable,
- no firmware patch — just a FAT32 USB stick and a reboot.
+Enable **root SSH and SFTP** on your FlashForge 3D printer in under a minute —
+no disassembly, no serial cable, no firmware hacking. Just a USB stick and a
+reboot.
 
-> **Status:** local dev repo (no remote yet). SFTP persists across reboots on
-> both printers (AD5X uses a boot hook in `app_startup.sh`). See
-> [SFTP status](#sftp-status) below.
+Works on the **Adventurer 5M, 5M Pro, and 5X (AD5X)**.
+
+---
+
+## What it does
+
+This is a small USB-based provisioning script. When your printer boots with the
+USB inserted, it automatically:
+
+- Turns on root SSH access.
+- Sets up SFTP so you can drag-and-drop files to the printer.
+- *(AD5X only)* installs a tiny boot hook so SFTP keeps working after reboots.
+
+You don't type any commands on the printer — everything runs by itself.
 
 ---
 
 ## Supported printers
 
-| Printer                | SSH daemon     | SFTP subsystem                          | Folder          |
-| ---------------------- | -------------- | --------------------------------------- | --------------- |
-| Adventurer 5M / 5M Pro | OpenSSH (bundled in `5m-series/`) | `internal-sftp` (works after 1st boot) | `5m-series/`    |
-| Adventurer 5X (AD5X)   | Dropbear (pre-installed)         | cross-built static `sftp-server`       | `ad5x-series/`  |
-
-Creator 5 / Creator 5 Pro are **out of scope** (different method).
+| Printer                | SSH  | SFTP | Folder to copy   |
+| ---------------------- | :--: | :--: | ---------------- |
+| Adventurer 5M / 5M Pro |  ✅  |  ✅  | `5m-series/`     |
+| Adventurer 5X (AD5X)   |  ✅  |  ✅  | `ad5x-series/`   |
 
 ---
 
-## Quick start
+## What you'll need
 
-1. **(Optional)** Edit `ROOT_PASSWORD` at the top of `flashforge_init.sh`.
-   The default is `flashforge`.
-
-2. Copy to the **root of a FAT32 USB drive**:
-   - `flashforge_init.sh`
-   - **exactly one** printer folder, matching your printer:
-     - `5m-series/` for Adventurer 5M / 5M Pro, **or**
-     - `ad5x-series/` for Adventurer 5X
-
-   The USB root should look like:
-   ```
-   /flashforge_init.sh
-   /5m-series/        ← only the folder for YOUR printer
-   ```
-   (or `ad5x-series/` instead of `5m-series/`).
-
-3. Power off the printer, insert the USB, power on, wait ~30–60s. An audible
-   chime/beep signals completion (5M plays the factory chime; AD5X synthesizes
-   a short tone).
-
-4. Remove the USB, reboot the printer, then:
-   ```sh
-   ssh root@<printer-ip>      # password: flashforge (or whatever you set)
-   ```
-
-A log is written next to the script (`flashforge_init.log`) and to
-`/tmp/flashforge_init.log` on the printer.
+- A **USB stick** (any size), formatted as **FAT32**.
+- A computer to copy a couple of files onto it.
+- Your printer's IP address — found in the printer's network / Wi-Fi settings.
 
 ---
 
-## SFTP status
+## Step-by-step
 
-SSH works on both printers after first boot. SFTP:
+**1. (Optional) Change the password.**
+Open `flashforge_init.sh` in a text editor and edit the `ROOT_PASSWORD` line
+near the top. The default is `flashforge`.
 
-- **5M / 5M Pro:** works immediately after first boot (`Subsystem sftp internal-sftp`).
-- **AD5X:** works after first boot and **persists across reboots** — the script
-  stages the sftp-server on `/usr/data` and installs a boot hook into
-  `/usr/prog/app_startup.sh` that re-applies the `/usr/libexec` bind-mount at
-  every boot. (If a FlashForge firmware update rewrites `/usr/prog`, re-run the
-  USB script to restore the one-line hook.) Verified live on an AD5X — after a
-  reboot the hook re-applied the bind-mount automatically and SFTP served files
-  immediately; see
-  [BUILD-ad5x-sftp-server.md → Verifying it worked](docs/BUILD-ad5x-sftp-server.md#verifying-it-worked-post-reboot)
-  for the post-reboot checks.
+**2. Copy two things to the USB stick's root folder:**
 
-File locations for SFTP clients:
+- `flashforge_init.sh`
+- **one** printer folder — the one that matches your printer:
+  - `5m-series/` for the Adventurer 5M or 5M Pro, **or**
+  - `ad5x-series/` for the Adventurer 5X
 
-| Printer | Gcode / 3MF files        | Thumbnails                          |
-| ------- | ------------------------ | ----------------------------------- |
-| AD5X    | `/usr/data/gcodes/`      | `/usr/data/gcodes/thum/<name>.png`  |
-| 5M/Pro  | `/data/` (flat)          | `/data/uploadThumbnail/<name>.png`  |
-
----
-
-## Repo layout
+Your USB stick should look like this:
 
 ```
-flashforge-easyssh/
-├── README.md                       (this file)
-├── flashforge_init.sh              universal provisioning script (auto-detects platform)
-├── 5m-series/                      Adventurer 5M / 5M Pro resources
-│   ├── bin/                        sshd, ssh-keygen, scp
-│   ├── files/                      sshd_config, S50sshd, etc_group, etc_passwd
-│   ├── shadow                      base /etc/shadow (root line rewritten on-device)
-│   └── play                        OEM "update complete" chime helper
-├── ad5x-series/                    Adventurer 5X resources
-│   ├── sftp-server                 cross-built static nan2008 binary (~1.3 MB)
-│   └── sftp-server.readelf.txt     reference ABI dump
-├── docker/ad5x-sftp-build/         reproducible build of the AD5X sftp-server
-│   ├── Dockerfile
-│   ├── build.sh
-│   ├── Config.in.mips              (reference; not consumed by the build)
-│   └── README.md
-└── docs/
-    └── BUILD-ad5x-sftp-server.md   full ABI / NaN2008 / static-link story
+flashforge_init.sh
+5m-series/        ← only the folder for YOUR printer
+```
+*(use `ad5x-series/` instead if you have an AD5X)*
+
+**3. Flash the printer.**
+
+1. Power the printer **off**.
+2. Plug in the USB stick.
+3. Power the printer **on**.
+4. Wait about **30–60 seconds**. The printer plays a **beep or chime** when
+   it's finished.
+
+**4. Remove the USB and reboot the printer.** Done — SSH and SFTP are now
+enabled.
+
+---
+
+## Connect to your printer
+
+From a terminal on your computer:
+
+```sh
+ssh root@<your-printer-ip>
+# password: flashforge  (or whatever you set in step 1)
 ```
 
----
-
-## Security note
-
-The default root password is **`flashforge`** and the on-device salt is
-`ffuiroot`. This is fine for a home/LAN printer but **change `ROOT_PASSWORD`**
-before deploying if the printer is exposed to anything less trusted than your
-own network. The hash is generated on the printer at boot (openssl/cryptpw/
-python), so no manual hashing is required.
-
-Enabling root SSH obviously expands the printer's attack surface. If you did not
-intend to leave it on, reflash the firmware or remove the staged files after
-you're done.
+For **SFTP** (file transfer), use any SFTP client — FileZilla, Cyberduck,
+WinSCP, etc. — with the same address, username, and password.
 
 ---
 
-## Rebuilding the AD5X `sftp-server`
+## Where your print files live
 
-You do **not** need to do this to use the script — the binary is committed in
-`ad5x-series/`. To rebuild (e.g. to update OpenSSH), see
-[`docker/ad5x-sftp-build/README.md`](docker/ad5x-sftp-build/README.md) and the
-full ABI/build story in
-[`docs/BUILD-ad5x-sftp-server.md`](docs/BUILD-ad5x-sftp-server.md).
+Once connected over SFTP, here's where to drop files:
+
+| Printer                | G-code / 3MF files | Thumbnails                              |
+| ---------------------- | ------------------ | --------------------------------------- |
+| Adventurer 5X          | `/usr/data/gcodes/` | `/usr/data/gcodes/thum/<name>.png`     |
+| Adventurer 5M / 5M Pro | `/data/`           | `/data/uploadThumbnail/<name>.png`      |
+
+---
+
+## After a firmware update (AD5X)
+
+FlashForge firmware updates **may** reset SFTP on the AD5X (SSH keeps working).
+If that happens, just run the USB stick one more time — it restores SFTP in
+seconds. Your print files and settings are not affected.
+
+---
+
+## Security
+
+The default root password is `flashforge`. That's fine for a printer on your
+home network, but **change it** (step 1 above) if your printer is on a shared or
+untrusted network.
+
+Keep in mind that enabling root access makes the printer more open than the
+factory default. If you ever want to undo it, reflash the printer's firmware.
+
+---
+
+<details>
+<summary>For maintainers / developers</summary>
+
+If you want to understand how the AD5X `sftp-server` binary was built or rebuild
+it yourself, see:
+
+- [`docs/REPRODUCING-THE-SFTP-BINARY.md`](docs/REPRODUCING-THE-SFTP-BINARY.md) —
+  the full build story (ABI, Buildroot constraints, the boot-hook design).
+- [`docker/ad5x-sftp-build/`](docker/ad5x-sftp-build/) — a Dockerized,
+  reproducible cross-build of the binary.
+
+You do **not** need these to use the tool — the binary is already included.
+
+</details>

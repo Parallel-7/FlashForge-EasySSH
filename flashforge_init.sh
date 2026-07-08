@@ -46,7 +46,7 @@
 #   - AD5X: this script stages the sftp-server on /usr/data (persistent) AND
 #     installs a boot hook into /usr/prog/app_startup.sh that re-applies the
 #     /usr/libexec bind-mount at every boot. SFTP survives reboot. See
-#     docs/BUILD-ad5x-sftp-server.md ("Persistence").
+#     docs/REPRODUCING-THE-SFTP-BINARY.md ("Persistence").
 #
 # ============================================================================
 #  CONFIG - edit these
@@ -321,7 +321,7 @@ detect_platform() {
 #  the overlay init.d would never execute. app_startup.sh is the only writable,
 #  boot-time hook. The hook is marker-guarded (idempotent re-runs) and the
 #  pristine vendor script is backed up to /usr/data/ffui/app_startup.sh.orig.
-#  See docs/BUILD-ad5x-sftp-server.md ("Persistence").
+#  See docs/REPRODUCING-THE-SFTP-BINARY.md ("Persistence").
 # ---------------------------------------------------------------------------
 deploy_ad5x_sftp() {
     _src="$RES_AD5X/sftp-server"
@@ -460,7 +460,7 @@ provision_ad5x() {
     sync
     log "AD5X provisioning complete. Reboot, then: ssh root@<printer-ip>"
     log "  (SFTP is persistent - the boot hook in app_startup.sh re-applies the bind-mount"
-    log "   at every reboot. See docs/BUILD-ad5x-sftp-server.md.)"
+    log "   at every reboot. See docs/REPRODUCING-THE-SFTP-BINARY.md.)"
 }
 
 provision_5m() {

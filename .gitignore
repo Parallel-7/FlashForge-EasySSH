@@ -10,6 +10,9 @@ desktop.ini
 .vscode/
 .idea/
 
+# Local agent harness workspace (not part of this project)
+.pi/
+
 # Provisioning script runtime log (written beside the script when run in-tree)
 flashforge_init.log
 
