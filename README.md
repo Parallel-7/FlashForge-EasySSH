@@ -1,3 +1,6 @@
+> **📦 This repository has moved to GitLab:** https://gitlab.com/parallel-7/FlashForge-EasySSH
+> This GitHub copy is no longer updated.
+
 # FlashForge EasySSH
 
 Enable **root SSH and SFTP** on your FlashForge 3D printer in under a minute
